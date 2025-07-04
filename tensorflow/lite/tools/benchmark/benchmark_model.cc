@@ -29,6 +29,48 @@ limitations under the License.
 #include "tensorflow/lite/tools/benchmark/benchmark_utils.h"
 #include "tensorflow/lite/tools/logging.h"
 
+#include <gpiod.h>
+
+struct gpiod_line *get_gpio_line(char* bank, int gpio) {
+  struct gpiod_chip *chip;
+  struct gpiod_line *line;
+
+  /* open the GPIO bank */
+  chip = gpiod_chip_open_by_name(bank);
+  if (chip == NULL)
+    return NULL;
+
+  /* open the GPIO line */
+  line = gpiod_chip_get_line(chip, gpio);
+  if (line == NULL)
+    return NULL;
+
+  return line;
+}
+
+int gpio_set_value(const char *chip_name, int value) {
+  struct gpiod_line *output_line;
+  char chip[32];
+  unsigned int offset;
+  int ret;
+
+  if (gpiod_ctxless_find_line(chip_name, chip, sizeof(chip), &offset) <= 0) {
+    return -1;
+  }
+  output_line = get_gpio_line(chip, offset);
+  if (output_line == NULL) {
+    return -1;
+  }
+
+  ret = gpiod_line_request_output(output_line, "gpio-trigger", 0);
+  if (ret < 0) {
+    return -1;
+  }
+
+  gpiod_line_set_value(output_line, value);
+  return value;
+}
+
 namespace tflite {
 namespace benchmark {
 using tensorflow::Stat;
@@ -226,9 +268,19 @@ Stat<int64_t> BenchmarkModel::Run(int min_num_times, float min_secs,
        run++) {
     ResetInputsAndOutputs();
     listeners_.OnSingleRunStart(run_type);
+    if (run_type == REGULAR) {
+      gpio_set_value("SODIMM_206", 1);
+      util::SleepForSeconds(0.05);
+      gpio_set_value("SODIMM_206", 0);
+    }
     int64_t start_us = profiling::time::NowMicros();
     TfLiteStatus status = RunImpl();
     int64_t end_us = profiling::time::NowMicros();
+    if (run_type == REGULAR) {
+      gpio_set_value("SODIMM_208", 1);
+      util::SleepForSeconds(0.05);
+      gpio_set_value("SODIMM_208", 0);
+    }
     listeners_.OnSingleRunEnd();
 
     run_stats.UpdateStat(end_us - start_us);

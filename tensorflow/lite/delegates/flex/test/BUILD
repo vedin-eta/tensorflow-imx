@@ -12,6 +12,9 @@ load("@org_tensorflow//tensorflow/lite/delegates/flex:build_def.bzl", "tflite_fl
 
 package(
     # copybara:uncomment default_applicable_licenses = ["//tensorflow:license"],
+    default_visibility = [
+        "//tensorflow/lite/android:__subpackages__",
+    ],
     licenses = ["notice"],
 )
 
@@ -171,30 +174,11 @@ generate_flex_kernel_header(
     testonly = 0,
 )
 
-# Skylib macro to generate the fetch script which copies
-# the flex ops files. It uses the map between files and targets.
-write_file(
-    name = "fetch_flex_files_script",
-    out = "fetch_flex_files.sh",
-    content = [
-        "#!/usr/bin/env bash",
-        "cd $BUILD_WORKSPACE_DIRECTORY",
-    ] + [
-        "mkdir -p {0} && cp -fv bazel-bin/{2} {1}".format(
-            _LOCAL_HEADERS_DIR,
-            _LOCAL_HEADERS_DIR + "/" + k,
-            _FKH_TARGET + "/" + k
-        )
-        for [k, _] in _GENERATED.items()
-    ],
-)
+exports_files(["simple_flex_model_int8.tflite"])
 
-# Rule used to extract the flex op files into package path
-sh_binary(
-    name = "fetch_flex_files",
-    srcs = ["fetch_flex_files.sh"],
-    data = _GENERATED.values(),
-)
+load("@org_tensorflow//tensorflow:tensorflow.bzl", "tf_cc_binary")
+load("@org_tensorflow//tensorflow/lite/delegates/flex:build_def.bzl", "tflite_flex_shared_library", "tflite_flex_cc_library")
+load("@org_tensorflow//tensorflow/lite:build_def.bzl", "tflite_copts", "tflite_copts_warnings", "tflite_linkopts")
 
 # Rule outputing a struct containing the paths to the generated 
 # flex ops files in the current package.
@@ -206,15 +190,15 @@ loaded_headers = load_flex_kernel_header(
     header_path = _HEADERS_DIR + "/ops_to_register.h",
 )
 
-# Rule to generate the reduced size - statically linked flex delegate
+# Reduced size, static
 tflite_flex_cc_library(
     name = "delegate_reduced",
-    models = [_SAMPLE_MODEL],
+    models = [
+        "simple_flex_model_int8.tflite",
+    ],
     visibility = ["//visibility:public"],
-    kernel_headers = loaded_headers,
 )
 
-# Rule to generate the reduced size - statically linked `benchmark_model` bin
 tf_cc_binary(
     name = "benchmark_model_plus_flex_reduced",
     srcs = [
@@ -230,12 +214,13 @@ tf_cc_binary(
     ],
 )
 
-# Rule to generate the reduced size, dynamically linked flex delegate
+# Reduced size, dynamically linked 
 tflite_flex_shared_library(
   name = "tensorflowlite_flex_reduced",
-  models = [_SAMPLE_MODEL],
-  visibility = ["//visibility:public"],
-  kernel_headers = loaded_headers,
+  models = [
+    "simple_flex_model_int8.tflite",
+  ],
+  visibility = ["//visibility:public"]
 )
 
 cc_import(
@@ -243,7 +228,6 @@ cc_import(
     shared_library = ":tensorflowlite_flex_reduced",
 )
 
-# Rule to generate the reduced size - dynamically linked `benchmark_model` bin
 tf_cc_binary(
     name = "benchmark_model_plus_flex_dynamic_reduced",
     srcs = [
@@ -259,29 +243,32 @@ tf_cc_binary(
     ],
 )
 
-# Rule to generate the full size - statically linked flex delegate
+# Full size, static
 tflite_flex_cc_library(
     name = "delegate_full",
     visibility = ["//visibility:public"],
 )
 
-# Rule to generate the full size - statically linked `benchmark_model` bin
 tf_cc_binary(
     name = "benchmark_model_plus_flex_full",
     srcs = [
         "//tensorflow/lite/tools/benchmark:benchmark_plus_flex_main.cc",
     ],
     copts = tflite_copts() + tflite_copts_warnings(),
-    linkopts = tflite_linkopts(),
+    linkopts = tflite_linkopts() + [
+        "-Lthird_party/gpiod",
+        "-lgpiod"
+    ],
     deps = [
         ":delegate_full",
         "//tensorflow/lite/tools/benchmark:benchmark_tflite_model_lib",
         "//tensorflow/lite/testing:init_tensorflow",
         "//tensorflow/lite/tools:logging",
+        "//third_party/gpiod:gpiod_lib"
     ],
 )
 
-# Rule to generate the full size, dynamically linked flex delegate
+# Full size, dynamically linked 
 tflite_flex_shared_library(
   name = "tensorflowlite_flex_full",
   visibility = ["//visibility:public"]
@@ -292,7 +279,6 @@ cc_import(
     shared_library = ":tensorflowlite_flex_full",
 )
 
-# Rule to generate the full size - dynamically linked `benchmark_model` bin
 tf_cc_binary(
     name = "benchmark_model_plus_flex_dynamic_full",
     srcs = [

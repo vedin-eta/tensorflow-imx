@@ -254,6 +254,7 @@ cc_library(
         "//tensorflow/lite/profiling:time",
         "//tensorflow/lite/tools:command_line_flags",
         "//tensorflow/lite/tools:logging",
+        "//third_party/gpiod:gpiod_lib",
     ],
 )
 
