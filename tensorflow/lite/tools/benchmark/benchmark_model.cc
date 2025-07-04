@@ -15,8 +15,6 @@ limitations under the License.
 
 #include "tensorflow/lite/tools/benchmark/benchmark_model.h"
 
-#include <cstdint>
-
 #ifdef __linux__
 #include <unistd.h>
 #endif  // __linux__
@@ -30,6 +28,48 @@ limitations under the License.
 #include "tensorflow/lite/profiling/time.h"
 #include "tensorflow/lite/tools/benchmark/benchmark_utils.h"
 #include "tensorflow/lite/tools/logging.h"
+
+#include <gpiod.h>
+
+struct gpiod_line *get_gpio_line(char* bank, int gpio) {
+  struct gpiod_chip *chip;
+  struct gpiod_line *line;
+
+  /* open the GPIO bank */
+  chip = gpiod_chip_open_by_name(bank);
+  if (chip == NULL)
+    return NULL;
+
+  /* open the GPIO line */
+  line = gpiod_chip_get_line(chip, gpio);
+  if (line == NULL)
+    return NULL;
+
+  return line;
+}
+
+int gpio_set_value(const char *chip_name, int value) {
+  struct gpiod_line *output_line;
+  char chip[32];
+  unsigned int offset;
+  int ret;
+
+  if (gpiod_ctxless_find_line(chip_name, chip, sizeof(chip), &offset) <= 0) {
+    return -1;
+  }
+  output_line = get_gpio_line(chip, offset);
+  if (output_line == NULL) {
+    return -1;
+  }
+
+  ret = gpiod_line_request_output(output_line, "gpio-trigger", 0);
+  if (ret < 0) {
+    return -1;
+  }
+
+  gpiod_line_set_value(output_line, value);
+  return value;
+}
 
 namespace tflite {
 namespace benchmark {
@@ -73,7 +113,6 @@ BenchmarkParams BenchmarkModel::DefaultParams() {
                   BenchmarkParam::Create<bool>(false));
   params.AddParam("memory_footprint_check_interval_ms",
                   BenchmarkParam::Create<int32_t>(kMemoryCheckIntervalMs));
-  params.AddParam("gpu_invoke_loop_times", BenchmarkParam::Create<int32_t>(1));
   return params;
 }
 
@@ -174,12 +213,7 @@ std::vector<Flag> BenchmarkModel::GetFlags() {
       CreateFlag<int32_t>("memory_footprint_check_interval_ms", &params_,
                           "The interval in millisecond between two consecutive "
                           "memory footprint checks. This is only used when "
-                          "--report_peak_memory_footprint is set to true."),
-      CreateFlag<int32_t>(
-          "gpu_invoke_loop_times", &params_,
-          "Number of GPU delegate invoke loop iterations. If > 0 then reported "
-          "latency is divided by this number. Used only when "
-          "TFLITE_GPU_ENABLE_INVOKE_LOOP is defined.")};
+                          "--report_peak_memory_footprint is set to true.")};
 }
 
 void BenchmarkModel::LogParams() {
@@ -206,12 +240,6 @@ void BenchmarkModel::LogParams() {
                       "Report the peak memory footprint", verbose);
   LOG_BENCHMARK_PARAM(int32_t, "memory_footprint_check_interval_ms",
                       "Memory footprint check interval (ms)", verbose);
-#ifdef TFLITE_GPU_ENABLE_INVOKE_LOOP
-  LOG_BENCHMARK_PARAM(int32_t, "gpu_invoke_loop_times",
-                      "Number of GPU delegate invoke loop iterations. Latency "
-                      "will be divided by it.",
-                      verbose);
-#endif
 }
 
 TfLiteStatus BenchmarkModel::PrepareInputData() { return kTfLiteOk; }
@@ -240,19 +268,22 @@ Stat<int64_t> BenchmarkModel::Run(int min_num_times, float min_secs,
        run++) {
     ResetInputsAndOutputs();
     listeners_.OnSingleRunStart(run_type);
+    if (run_type == REGULAR) {
+      gpio_set_value("SODIMM_206", 1);
+      util::SleepForSeconds(0.05);
+      gpio_set_value("SODIMM_206", 0);
+    }
     int64_t start_us = profiling::time::NowMicros();
     TfLiteStatus status = RunImpl();
     int64_t end_us = profiling::time::NowMicros();
-    listeners_.OnSingleRunEnd();
-    int64_t run_duration_us = end_us - start_us;
-#ifdef TFLITE_GPU_ENABLE_INVOKE_LOOP
-    int32_t gpu_invoke_loop_times = params_.Get<int>("gpu_invoke_loop_times");
-    if (gpu_invoke_loop_times > 0) {
-      run_duration_us = static_cast<int64_t>(
-          static_cast<double>(run_duration_us) / gpu_invoke_loop_times);
+    if (run_type == REGULAR) {
+      gpio_set_value("SODIMM_208", 1);
+      util::SleepForSeconds(0.05);
+      gpio_set_value("SODIMM_208", 0);
     }
-#endif
-    run_stats.UpdateStat(run_duration_us);
+    listeners_.OnSingleRunEnd();
+
+    run_stats.UpdateStat(end_us - start_us);
     if (run_frequency > 0) {
       inter_run_sleep_time =
           next_run_finish_time - profiling::time::NowMicros() * 1e-6;
