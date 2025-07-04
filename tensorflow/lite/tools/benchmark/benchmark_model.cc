@@ -29,46 +29,63 @@ limitations under the License.
 #include "tensorflow/lite/tools/benchmark/benchmark_utils.h"
 #include "tensorflow/lite/tools/logging.h"
 
+#include <stdio.h>
 #include <gpiod.h>
 
-struct gpiod_line *get_gpio_line(char* bank, int gpio) {
-  struct gpiod_chip *chip;
-  struct gpiod_line *line;
+int gpio_set_value_by_offset(const char *chip_path, unsigned int offset, int value) {
+    struct gpiod_line_settings *settings = NULL;
+    struct gpiod_line_config *line_cfg = NULL;
+    struct gpiod_request_config *req_cfg = NULL;
+    struct gpiod_chip *chip = NULL;
+    struct gpiod_line_request *request = NULL;
+    int ret = -1;
 
-  /* open the GPIO bank */
-  chip = gpiod_chip_open_by_name(bank);
-  if (chip == NULL)
-    return NULL;
+    // Open the chip
+    chip = gpiod_chip_open(chip_path);
+    if (!chip)
+        goto cleanup;
 
-  /* open the GPIO line */
-  line = gpiod_chip_get_line(chip, gpio);
-  if (line == NULL)
-    return NULL;
+    // Configure line as output with initial value
+    settings = gpiod_line_settings_new();
+    if (!settings)
+        goto cleanup;
 
-  return line;
-}
+    gpiod_line_settings_set_direction(settings, GPIOD_LINE_DIRECTION_OUTPUT);
+    gpiod_line_settings_set_output_value(settings, value ? GPIOD_LINE_VALUE_ACTIVE : GPIOD_LINE_VALUE_INACTIVE);
 
-int gpio_set_value(const char *chip_name, int value) {
-  struct gpiod_line *output_line;
-  char chip[32];
-  unsigned int offset;
-  int ret;
+    line_cfg = gpiod_line_config_new();
+    if (!line_cfg)
+        goto cleanup;
 
-  if (gpiod_ctxless_find_line(chip_name, chip, sizeof(chip), &offset) <= 0) {
-    return -1;
-  }
-  output_line = get_gpio_line(chip, offset);
-  if (output_line == NULL) {
-    return -1;
-  }
+    if (gpiod_line_config_add_line_settings(line_cfg, &offset, 1, settings) < 0)
+        goto cleanup;
 
-  ret = gpiod_line_request_output(output_line, "gpio-trigger", 0);
-  if (ret < 0) {
-    return -1;
-  }
+    // Set optional consumer label
+    req_cfg = gpiod_request_config_new();
+    if (!req_cfg)
+        goto cleanup;
 
-  gpiod_line_set_value(output_line, value);
-  return value;
+    gpiod_request_config_set_consumer(req_cfg, "gpio-set");
+
+    // Request the line
+    request = gpiod_chip_request_lines(chip, req_cfg, line_cfg);
+    if (!request)
+        goto cleanup;
+
+    // Set value
+    if (gpiod_line_request_set_value(request, offset, value ? GPIOD_LINE_VALUE_ACTIVE : GPIOD_LINE_VALUE_INACTIVE) < 0)
+        goto cleanup;
+
+    ret = 0;  // success
+
+cleanup:
+    if (request) gpiod_line_request_release(request);
+    if (req_cfg) gpiod_request_config_free(req_cfg);
+    if (line_cfg) gpiod_line_config_free(line_cfg);
+    if (settings) gpiod_line_settings_free(settings);
+    if (chip) gpiod_chip_close(chip);
+
+    return ret;
 }
 
 namespace tflite {
@@ -269,17 +286,17 @@ Stat<int64_t> BenchmarkModel::Run(int min_num_times, float min_secs,
     ResetInputsAndOutputs();
     listeners_.OnSingleRunStart(run_type);
     if (run_type == REGULAR) {
-      gpio_set_value("SODIMM_206", 1);
+      gpio_set_value_by_offset("/dev/gpiochip0", 0, 1);
       util::SleepForSeconds(0.05);
-      gpio_set_value("SODIMM_206", 0);
+      gpio_set_value_by_offset("/dev/gpiochip0", 0, 0);
     }
     int64_t start_us = profiling::time::NowMicros();
     TfLiteStatus status = RunImpl();
     int64_t end_us = profiling::time::NowMicros();
     if (run_type == REGULAR) {
-      gpio_set_value("SODIMM_208", 1);
+      gpio_set_value_by_offset("/dev/gpiochip0", 1, 1);
       util::SleepForSeconds(0.05);
-      gpio_set_value("SODIMM_208", 0);
+      gpio_set_value_by_offset("/dev/gpiochip0", 1, 0);
     }
     listeners_.OnSingleRunEnd();
 
