@@ -121,7 +121,6 @@ build_test(
 )
 
 
-<<<<<<< HEAD
 # Following targets are used to generate a selective-built flex delegate 
 # for elinux configurations, leveraging benchmark_model as an example.
 #
@@ -174,10 +173,6 @@ generate_flex_kernel_header(
     models = [_SAMPLE_MODEL],
     testonly = 0,
 )
-=======
-# Following targets are used for generating selective-built 
-# flex delegate for elinux configurations, leveraging benchmark_model
->>>>>>> 62296b69dac... Add flex benchmark changes and GPIOD integration for i.MX8MP
 
 exports_files(["simple_flex_model_int8.tflite"])
 
@@ -185,7 +180,6 @@ load("@org_tensorflow//tensorflow:tensorflow.bzl", "tf_cc_binary")
 load("@org_tensorflow//tensorflow/lite/delegates/flex:build_def.bzl", "tflite_flex_shared_library", "tflite_flex_cc_library")
 load("@org_tensorflow//tensorflow/lite:build_def.bzl", "tflite_copts", "tflite_copts_warnings", "tflite_linkopts")
 
-<<<<<<< HEAD
 # Rule outputing a struct containing the paths to the generated 
 # flex ops files in the current package.
 #   Note: Storing outside bazel context and loading the files 
@@ -195,8 +189,6 @@ loaded_headers = load_flex_kernel_header(
     include_path = _HEADERS_DIR,
     header_path = _HEADERS_DIR + "/ops_to_register.h",
 )
-=======
->>>>>>> 62296b69dac... Add flex benchmark changes and GPIOD integration for i.MX8MP
 
 # Reduced size, static
 tflite_flex_cc_library(
